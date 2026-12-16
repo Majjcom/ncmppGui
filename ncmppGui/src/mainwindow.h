@@ -9,6 +9,8 @@ QT_BEGIN_NAMESPACE
 namespace Ui { class MainWindow; }
 QT_END_NAMESPACE
 
+class QtMaterialTheme;
+
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -28,8 +30,15 @@ protected slots:
     void threadFinished();
     void outputDirChanged(const QString& text);
 
+protected:
+    void changeEvent(QEvent* event) override;
+
 private:
+    void applyTheme();
+    bool isDarkTheme() const;
+
     Ui::MainWindow *ui;
+    QtMaterialTheme* materialTheme = nullptr;
     Unlocker* unlockThread = nullptr;
 };
 #endif // MAINWINDOW_H

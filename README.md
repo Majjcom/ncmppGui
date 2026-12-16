@@ -46,3 +46,19 @@ Windows 11 23H2
 GUI: Qt 5.15.14
 
 kit: msvc2022_x64
+
+## macOS 构建
+
+依赖使用 Homebrew 安装：
+
+```bash
+brew install qt@5 openssl@3
+```
+
+在仓库根目录执行构建与打包脚本：
+
+```bash
+bash macos/build.sh
+```
+
+产物位于 `build-macos/ncmppGui.app`。
