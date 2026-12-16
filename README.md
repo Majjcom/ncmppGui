@@ -14,6 +14,7 @@
 - 选择输出路径
 - 拖入`ncm`文件
 - 点击转换即可
+- macOS 版本：执行 `bash macos/build.sh` 构建（依赖 `qt@5` 和 `openssl@3`），产物位于 `build-macos/ncmppGui.app`
 
 ## 注意
 

@@ -54,8 +54,36 @@ win32: LIBS += \
     -L$$PWD/ext/lib/ -llibssl_static \
     -L$$PWD/ext/lib/ -llibcrypto_static
 
-INCLUDEPATH += $$PWD/ext/include
-DEPENDPATH += $$PWD/ext/include
+# macOS 使用 Homebrew 安装的 OpenSSL（keg-only，需要显式指定路径）
+macx {
+    QMAKE_INFO_PLIST = $$PWD/../macos/Info.plist
+    OPENSSL_PREFIX_CANDIDATES = \
+        /opt/homebrew/opt/openssl@3 \
+        /opt/homebrew/opt/openssl \
+        /opt/homebrew/opt/openssl@4 \
+        /usr/local/opt/openssl@3 \
+        /usr/local/opt/openssl \
+        /usr/local/opt/openssl@4
+    for(prefix, OPENSSL_PREFIX_CANDIDATES) {
+        isEmpty(OPENSSL_PREFIX):exists($$prefix/include/openssl/aes.h) {
+            OPENSSL_PREFIX = $$prefix
+        }
+    }
+    !isEmpty(OPENSSL_PREFIX) {
+        INCLUDEPATH += $$OPENSSL_PREFIX/include
+        DEPENDPATH += $$OPENSSL_PREFIX/include
+        LIBS += -L$$OPENSSL_PREFIX/lib -lcrypto
+        QMAKE_RPATHDIR += $$OPENSSL_PREFIX/lib
+        # 项目使用的是 OpenSSL 底层 AES 接口，在 OpenSSL 3+ 中已被标记为废弃
+        DEFINES += OPENSSL_SUPPRESS_DEPRECATED
+    } else {
+        error("未找到 OpenSSL，请先执行 brew install openssl@3")
+    }
+}
+
+# ext/include 中附带的是 Windows/Android 用的 OpenSSL 1.1.1 头文件，不能用于 macOS
+win32|android: INCLUDEPATH += $$PWD/ext/include
+win32|android: DEPENDPATH += $$PWD/ext/include
 
 INCLUDEPATH += $$PWD/material-ui
 

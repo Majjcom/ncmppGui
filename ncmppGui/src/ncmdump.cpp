@@ -245,14 +245,16 @@ void decodeNcm(QString path_, QString out_path_)
     rapidjson::Document& dom = *pdom;
     dom.Parse(mata_str.c_str(), mata_str.length());
 
-    fp.seek(fp.pos() + 9);      // 4 + 5
+    // 头部布局：4 字节 CRC32 + 1 字节标志位 + 4 字节附加数据长度 + 4 字节保留字段
+    fp.seek(fp.pos() + 5);      // 4 + 1
 
-    mata_len_bin = new unsigned char[4];
-    fp.read((char*)mata_len_bin, 4);
-    mata_len = little_int(mata_len_bin);
-    delete[] mata_len_bin;
+    unsigned char* extra_len_bin = new unsigned char[4];
+    fp.read((char*)extra_len_bin, 4);
+    unsigned int extra_len = little_int(extra_len_bin);
+    delete[] extra_len_bin;
 
-    fp.seek(fp.pos() + mata_len);
+    // 跳过 4 字节保留字段及附加数据区（封面图片或填充数据）
+    fp.seek(fp.pos() + 4 + extra_len);
 
     string extname = '.' + string(dom["format"].GetString());
     QFileInfo info(path_);
