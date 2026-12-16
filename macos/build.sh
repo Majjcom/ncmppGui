@@ -48,19 +48,10 @@ fi
 
 FRAMEWORKS_DIR="$APP_PATH/Contents/Frameworks"
 
-# 将动态链接的 OpenSSL 库一并打包，使 .app 可脱离 Homebrew 运行
-CRYPTO_LIB="$(otool -L "$APP_PATH/Contents/MacOS/ncmppGui" | awk '/libcrypto/ {print $1; exit}')"
-if [ -n "${CRYPTO_LIB:-}" ] && [ -f "$CRYPTO_LIB" ]; then
-    CRYPTO_NAME="$(basename "$CRYPTO_LIB")"
-    cp -L "$CRYPTO_LIB" "$FRAMEWORKS_DIR/$CRYPTO_NAME"
-    chmod u+w "$FRAMEWORKS_DIR/$CRYPTO_NAME"
-    install_name_tool -change "$CRYPTO_LIB" "@executable_path/../Frameworks/$CRYPTO_NAME" \
-        "$APP_PATH/Contents/MacOS/ncmppGui"
-fi
-
-# macdeployqt 可能漏掉部分 Homebrew 库的 @rpath 传递依赖（如 libbrotlicommon、libsharpyuv），
-# 这里递归补齐并改写为包内路径
+# 将动态链接的所有第三方库（OpenSSL、Homebrew 传递依赖等）打包进 .app，
+# 并把所有二进制中的外部引用改写为包内路径
 HOMEBREW_LIB_DIRS=()
+[ -n "$QT_PREFIX" ] && [ -d "$QT_PREFIX/lib" ] && HOMEBREW_LIB_DIRS+=("$QT_PREFIX/lib")
 for dir in /opt/homebrew/lib /usr/local/lib; do
     [ -d "$dir" ] && HOMEBREW_LIB_DIRS+=("$dir")
 done
@@ -68,25 +59,62 @@ for dir in /opt/homebrew/opt/*/lib /usr/local/opt/*/lib; do
     [ -d "$dir" ] && HOMEBREW_LIB_DIRS+=("$dir")
 done
 
+copy_dep() {
+    local src="$1"
+    local name="$2"
+    if [ ! -e "$FRAMEWORKS_DIR/$name" ]; then
+        cp -L "$src" "$FRAMEWORKS_DIR/$name"
+        chmod u+w "$FRAMEWORKS_DIR/$name"
+        # 统一改写动态库自身的 install name
+        install_name_tool -id "@executable_path/../Frameworks/$name" \
+            "$FRAMEWORKS_DIR/$name" 2>/dev/null || true
+    fi
+}
+
 changed=1
 while [ "$changed" -eq 1 ]; do
     changed=0
     while IFS= read -r -d '' bin; do
+        self_id="$(otool -D "$bin" 2>/dev/null | sed -n '2p')"
         while IFS= read -r dep; do
+            [ -n "$dep" ] || continue
+            [ "$dep" = "$self_id" ] && continue
             case "$dep" in
+                /System/*|/usr/lib/*|/System/Library/*|"$APP_PATH"/*)
+                    continue
+                    ;;
+                @executable_path/*|@loader_path/*)
+                    continue
+                    ;;
                 @rpath/*)
-                    name="${dep#@rpath/}"
-                    if [ ! -e "$FRAMEWORKS_DIR/$name" ]; then
+                    subpath="${dep#@rpath/}"
+                    if [ -e "$FRAMEWORKS_DIR/$subpath" ]; then
+                        target="@executable_path/../Frameworks/$subpath"
+                        chmod u+w "$bin"
+                        install_name_tool -change "$dep" "$target" "$bin"
+                        changed=1
+                    else
+                        base="${subpath##*/}"
                         for dir in "${HOMEBREW_LIB_DIRS[@]}"; do
-                            if [ -f "$dir/$name" ]; then
-                                cp -L "$dir/$name" "$FRAMEWORKS_DIR/$name"
-                                chmod u+w "$FRAMEWORKS_DIR/$name" "$bin"
-                                install_name_tool -change "$dep" \
-                                    "@executable_path/../Frameworks/$name" "$bin"
+                            if [ -f "$dir/$base" ]; then
+                                copy_dep "$dir/$base" "$base"
+                                target="@executable_path/../Frameworks/$base"
+                                chmod u+w "$bin"
+                                install_name_tool -change "$dep" "$target" "$bin"
                                 changed=1
                                 break
                             fi
                         done
+                    fi
+                    ;;
+                /*)
+                    if [ -f "$dep" ]; then
+                        name="$(basename "$dep")"
+                        copy_dep "$dep" "$name"
+                        target="@executable_path/../Frameworks/$name"
+                        chmod u+w "$bin"
+                        install_name_tool -change "$dep" "$target" "$bin"
+                        changed=1
                     fi
                     ;;
             esac
@@ -94,6 +122,19 @@ while [ "$changed" -eq 1 ]; do
     done < <(find "$APP_PATH/Contents/Frameworks" "$APP_PATH/Contents/PlugIns" "$APP_PATH/Contents/MacOS" \
         -type f \( -perm -111 -o -name '*.dylib' \) -print0)
 done
+
+# 去除指向 Homebrew 的 LC_RPATH，避免应用依赖开发机路径
+while IFS= read -r -d '' bin; do
+    while IFS= read -r rp; do
+        case "$rp" in
+            /opt/homebrew/*|/usr/local/*)
+                chmod u+w "$bin"
+                install_name_tool -delete_rpath "$rp" "$bin" 2>/dev/null || true
+                ;;
+        esac
+    done < <(otool -l "$bin" 2>/dev/null | awk '/cmd LC_RPATH/{found=1} found && /path /{print $2; found=0}')
+done < <(find "$APP_PATH/Contents/Frameworks" "$APP_PATH/Contents/PlugIns" "$APP_PATH/Contents/MacOS" \
+    -type f \( -perm -111 -o -name '*.dylib' \) -print0)
 
 # 清理扩展属性并使用 ad-hoc 签名（arm64 上修改二进制后需要重新签名）
 if ! (xattr -cr "$APP_PATH" && codesign --force --deep --sign - "$APP_PATH" 2>/dev/null); then
